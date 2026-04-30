@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Deep Work Station - Edição Definitiva</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Mono:wght@500&display=swap');
+        
+        body {
+            font-family: 'DM Sans', system-ui, sans-serif;
+            background-color: #020617;
+            color: white;
+            margin: 0;
+        }
+
+        .animate-fadeIn { animation: fadeIn 0.2s ease; }
+        @keyframes fadeIn { from { opacity:0; transform:scale(0.97); } to { opacity:1; transform:scale(1); } }
+        
+        .tab-active { position:relative; }
+        .tab-active::after { content:''; position:absolute; bottom:-1px; left:0; right:0; height:2px; background:#6366f1; border-radius:2px; }
+        
+        input[type=range] { -webkit-appearance:none; appearance:none; height:4px; background:#1e293b; border-radius:4px; outline:none; }
+        input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:16px; height:16px; border-radius:50%; background:#6366f1; cursor:pointer; border:2px solid #0f172a; }
+        
+        textarea { font-family: 'DM Sans', system-ui, sans-serif; }
+        ::-webkit-scrollbar { width:4px; } 
+        ::-webkit-scrollbar-track { background:#0f172a; } 
+        ::-webkit-scrollbar-thumb { background:#334155; border-radius:4px; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // --- Componente de Ícone (Adaptação para Lucide CDN) ---
+        const Icon = ({ name, size = 16, className = "" }) => {
+            const ref = useRef(null);
+            useEffect(() => {
+                if (window.lucide && ref.current) {
+                    ref.current.innerHTML = '';
+                    const iconName = name.charAt(0).toLowerCase() + name.slice(1).replace(/([A-Z])/g, "-$1").toLowerCase();
+                    const iconSvg = window.lucide.createIcons({
+                        icons: { [name]: window.lucide.icons[name] },
+                        attrs: { 
+                            strokeWidth: 2, 
+                            width: size, 
+                            height: size, 
+                            class: className 
+                        }
+                    });
+                    // O lucide.createIcons via CDN funciona de forma diferente, injetando via data-lucide
+                }
+            }, [name, size, className]);
+
+            // Versão simplificada para garantir funcionamento no HTML puro
+            return <i data-lucide={name.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase()} style={{width: size, height: size}} className={className}></i>;
+        };
+
+        // --- Helpers ---
+        const LS_KEY = "dws_sessions_v2";
+        const LS_STREAK = "dws_streak_v2";
+        const pad = (n) => String(n).padStart(2, "0");
+        const fmtTime = (s) => `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
+        const fmtDur = (s) => { const m = Math.floor(s / 60); return m >= 60 ? `${Math.floor(m/60)}h ${m%60}m` : `${m}m`; };
+        const today = () => new Date().toLocaleDateString("pt-BR");
+        const now = () => new Date().toISOString();
+
+        function loadSessions() {
+            try { return JSON.parse(localStorage.getItem(LS_KEY)) || []; } catch { return []; }
+        }
+        function saveSessions(s) { localStorage.setItem(LS_KEY, JSON.stringify(s)); }
+        function loadStreak() {
+            try { return JSON.parse(localStorage.getItem(LS_STREAK)) || { count: 0, lastDate: "" }; } catch { return { count: 0, lastDate: "" }; }
+        }
+        function saveStreak(s) { localStorage.setItem(LS_STREAK, JSON.stringify(s)); }
+
+        function updateStreak() {
+            const streak = loadStreak();
+            const t = today();
+            if (streak.lastDate === t) return streak.count;
+            const last = streak.lastDate ? new Date(streak.lastDate.split("/").reverse().join("-")) : null;
+            const diff = last ? (new Date(t.split("/").reverse().join("-")) - last) / 86400000 : 999;
+            const newCount = diff <= 1.5 ? streak.count + 1 : 1;
+            saveStreak({ count: newCount, lastDate: t });
+            return newCount;
+        }
+
+        // --- Ring Timer ---
+        function RingTimer({ timeLeft, total, mode, running }) {
+            const r = 88, cx = 100, cy = 100;
+            const circ = 2 * Math.PI * r;
+            const progress = total > 0 ? (total - timeLeft) / total : 0;
+            const offset = circ * (1 - progress);
+            const color = mode === "focus" ? "#10b981" : "#f59e0b";
+            const glow = mode === "focus" ? "0 0 32px #10b98166" : "0 0 32px #f59e0b66";
+
+            return (
+                <svg width="200" height="200" viewBox="0 0 200 200" style={{ filter: running ? `drop-shadow(${glow})` : "none", transition: "filter 0.5s" }}>
+                    <circle cx={cx} cy={cy} r={r} fill="none" stroke="#1e293b" strokeWidth="10" />
+                    <circle cx={cx} cy={cy} r={r} fill="none" stroke={color} strokeWidth="10"
+                        strokeLinecap="round" strokeDasharray={circ} strokeDashoffset={offset}
+                        transform={`rotate(-90 ${cx} ${cy})`}
+                        style={{ transition: "stroke-dashoffset 1s linear, stroke 0.5s" }} />
+                    <text x={cx} y={cy - 10} textAnchor="middle" fill="#f8fafc" fontSize="32" fontWeight="700" fontFamily="monospace">
+                        {fmtTime(timeLeft)}
+                    </text>
+                    <text x={cx} y={cy + 18} textAnchor="middle" fill={color} fontSize="13" fontWeight="600" fontFamily="system-ui" letterSpacing="2">
+                        {mode === "focus" ? "FOCO" : "PAUSA"}
+                    </text>
+                </svg>
+            );
+        }
+
+        // --- Energy Selector ---
+        function EnergySelector({ value, onChange }) {
+            const opts = [
+                { val: "high", icon: "⚡", label: "Alta", color: "emerald" },
+                { val: "mid",  icon: "🔋", label: "Média", color: "amber" },
+                { val: "low",  icon: "🪫", label: "Baixa", color: "rose" },
+            ];
+            const colors = {
+                emerald: { active: "border-emerald-500 bg-emerald-500/10 text-emerald-400", idle: "border-slate-700 text-slate-400 hover:border-slate-500" },
+                amber:   { active: "border-amber-500 bg-amber-500/10 text-amber-400",     idle: "border-slate-700 text-slate-400 hover:border-slate-500" },
+                rose:    { active: "border-rose-500 bg-rose-500/10 text-rose-400",         idle: "border-slate-700 text-slate-400 hover:border-slate-500" },
+            };
+            return (
+                <div className="flex gap-2">
+                    {opts.map(o => (
+                        <button key={o.val} onClick={() => onChange(o.val)}
+                            className={`flex-1 flex flex-col items-center gap-1 py-2.5 rounded-xl border text-xs font-semibold transition-all duration-200 ${value === o.val ? colors[o.color].active : colors[o.color].idle}`}>
+                            <span className="text-lg leading-none">{o.icon}</span>
+                            {o.label}
+                        </button>
+                    ))}
+                </div>
+            );
+        }
+
+        // --- Difficulty Selector ---
+        function DifficultySelector({ value, onChange }) {
+            const opts = [
+                { val: "easy",   icon: "😌", label: "Fácil",  color: "teal" },
+                { val: "medium", icon: "🤔", label: "Médio",  color: "amber" },
+                { val: "hard",   icon: "🥵", label: "Difícil", color: "rose" },
+            ];
+            const colors = {
+                teal:  { active: "border-teal-500 bg-teal-500/10 text-teal-400",   idle: "border-slate-700 text-slate-400 hover:border-slate-500" },
+                amber: { active: "border-amber-500 bg-amber-500/10 text-amber-400", idle: "border-slate-700 text-slate-400 hover:border-slate-500" },
+                rose:  { active: "border-rose-500 bg-rose-500/10 text-rose-400",    idle: "border-slate-700 text-slate-400 hover:border-slate-500" },
+            };
+            return (
+                <div className="flex gap-2">
+                    {opts.map(o => (
+                        <button key={o.val} onClick={() => onChange(o.val)}
+                            className={`flex-1 flex flex-col items-center gap-1 py-2.5 rounded-xl border text-xs font-semibold transition-all duration-200 ${value === o.val ? colors[o.color].active : colors[o.color].idle}`}>
+                            <span className="text-lg leading-none">{o.icon}</span>
+                            {o.label}
+                        </button>
+                    ))}
+                </div>
+            );
+        }
+
+        function ConfirmModal({ session, onConfirm, onCancel }) {
+            return (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+                    <div className="bg-slate-900 border border-slate-700 rounded-2xl p-6 max-w-sm w-full shadow-2xl animate-fadeIn">
+                        <div className="flex items-center gap-3 mb-4">
+                            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                                <Icon name="check-circle" size={20} />
+                            </div>
+                            <div>
+                                <p className="font-bold text-white text-base">Finalizar sessão?</p>
+                                <p className="text-slate-400 text-xs mt-0.5">Esta ação salvará permanentemente.</p>
+                            </div>
+                        </div>
+                        <div className="bg-slate-800 rounded-xl p-3 mb-4 space-y-1.5 text-sm">
+                            <div className="flex justify-between"><span className="text-slate-400">Matéria</span><span className="text-white font-medium">{session.subject || "–"}</span></div>
+                            <div className="flex justify-between"><span className="text-slate-400">Duração real</span><span className="text-emerald-400 font-medium">{fmtDur(session.realDuration)}</span></div>
+                        </div>
+                        <div className="flex gap-2">
+                            <button onClick={onCancel} className="flex-1 py-2.5 rounded-xl border border-slate-600 text-slate-300 text-sm font-semibold hover:bg-slate-800 transition-all">Cancelar</button>
+                            <button onClick={onConfirm} className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition-all">Confirmar</button>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function EditModal({ session, onSave, onClose }) {
+            const [notes, setNotes] = useState(session.notes || "");
+            return (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+                    <div className="bg-slate-900 border border-slate-700 rounded-2xl p-6 max-w-md w-full shadow-2xl">
+                        <div className="flex items-center justify-between mb-4">
+                            <div className="flex items-center gap-2">
+                                <Icon name="pencil" className="text-indigo-400" />
+                                <span className="font-bold text-white">Editar notas</span>
+                            </div>
+                            <button onClick={onClose} className="text-slate-400 hover:text-white"><Icon name="x" /></button>
+                        </div>
+                        <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={6}
+                            className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-sm text-white resize-none focus:outline-none focus:border-indigo-500 transition-colors" />
+                        <div className="flex gap-2 mt-3">
+                            <button onClick={onClose} className="flex-1 py-2.5 rounded-xl border border-slate-600 text-slate-300 text-sm font-semibold hover:bg-slate-800">Cancelar</button>
+                            <button onClick={() => onSave(notes)} className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold flex items-center justify-center gap-2"><Icon name="save" size={14} />Salvar</button>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function SessionCard({ session, onEdit, onDelete }) {
+            const [expanded, setExpanded] = useState(false);
+            const [confirmDelete, setConfirmDelete] = useState(false);
+            const eIcon = session.energy === "high" ? "⚡" : session.energy === "mid" ? "🔋" : "🪫";
+            const diffMap = { easy: { icon: "😌", label: "Fácil", cls: "bg-teal-500/10 text-teal-400 border-teal-500/20" }, medium: { icon: "🤔", label: "Médio", cls: "bg-amber-500/10 text-amber-400 border-amber-500/20" }, hard: { icon: "🥵", label: "Difícil", cls: "bg-rose-500/10 text-rose-400 border-rose-500/20" } };
+            const diff = session.difficulty ? diffMap[session.difficulty] : null;
+
+            return (
+                <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden hover:border-slate-700 transition-all">
+                    <div className="p-4">
+                        <div className="flex items-start justify-between gap-3">
+                            <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap mb-1">
+                                    <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">{session.subject || "Sem matéria"}</span>
+                                    {diff && <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${diff.cls}`}>{diff.icon} {diff.label}</span>}
+                                    <span className="text-xs text-slate-500">{session.date}</span>
+                                    <span className="text-xs">{eIcon}</span>
+                                </div>
+                                <p className="text-sm text-white font-medium truncate">{session.goal || "Sem meta definida"}</p>
+                            </div>
+                            <span className="text-emerald-400 font-bold text-sm">{fmtDur(session.realDuration)}</span>
+                        </div>
+                        {session.notes && (
+                            <button onClick={() => setExpanded(!expanded)} className="flex items-center gap-1 mt-2 text-xs text-slate-500">
+                                <Icon name={expanded ? "chevron-up" : "chevron-down"} size={12} />
+                                {expanded ? "Recolher notas" : "Ver notas"}
+                            </button>
+                        )}
+                        {expanded && <p className="mt-2 text-xs text-slate-400 leading-relaxed bg-slate-800 rounded-lg p-3 whitespace-pre-wrap">{session.notes}</p>}
+                    </div>
+                    <div className="border-t border-slate-800 px-4 py-2 flex justify-between">
+                        <button onClick={() => onDelete(session.id)} className="text-xs text-slate-600 hover:text-rose-400 flex items-center gap-1">
+                            <Icon name="trash-2" size={12} /> Excluir
+                        </button>
+                        <button onClick={() => onEdit(session)} className="text-xs text-slate-400 hover:text-indigo-400 flex items-center gap-1">
+                            <Icon name="pencil" size={12} /> Editar
+                        </button>
+                    </div>
+                </div>
+            );
+        }
+
+        // --- Main App ---
+        function App() {
+            const [focusMins, setFocusMins] = useState(25);
+            const [breakMins, setBreakMins] = useState(5);
+            const [mode, setMode] = useState("focus");
+            const [timeLeft, setTimeLeft] = useState(25 * 60);
+            const [running, setRunning] = useState(false);
+            const [timerDone, setTimerDone] = useState(false);
+            const [tab, setTab] = useState("session");
+            const [sessions, setSessions] = useState(loadSessions);
+            const [streak, setStreak] = useState(loadStreak().count);
+            
+            // Inputs
+            const [subject, setSubject] = useState("");
+            const [goal, setGoal] = useState("");
+            const [energy, setEnergy] = useState("high");
+            const [difficulty, setDifficulty] = useState("medium");
+            const [notes, setNotes] = useState("");
+            
+            const [showConfirm, setShowConfirm] = useState(false);
+            const [editTarget, setEditTarget] = useState(null);
+            const [search, setSearch] = useState("");
+
+            const elapsed = useRef(0);
+            const sessionStart = useRef(null);
+            const intervalRef = useRef(null);
+
+            useEffect(() => {
+                if (!running) setTimeLeft((mode === "focus" ? focusMins : breakMins) * 60);
+            }, [focusMins, breakMins, mode]);
+
+            useEffect(() => {
+                if (running) {
+                    intervalRef.current = setInterval(() => {
+                        setTimeLeft(t => {
+                            if (t <= 1) {
+                                clearInterval(intervalRef.current);
+                                setRunning(false);
+                                setTimerDone(true);
+                                return 0;
+                            }
+                            elapsed.current += 1;
+                            return t - 1;
+                        });
+                    }, 1000);
+                } else {
+                    clearInterval(intervalRef.current);
+                }
+                return () => clearInterval(intervalRef.current);
+            }, [running]);
+
+            useEffect(() => {
+                // Forçar Lucide a renderizar os ícones após cada mudança de estado
+                if (window.lucide) window.lucide.createIcons();
+            });
+
+            const confirmFinalize = () => {
+                const s = { 
+                    id: Date.now().toString(),
+                    subject, goal, energy, difficulty, notes,
+                    realDuration: elapsed.current,
+                    date: today(),
+                    startTime: sessionStart.current ? sessionStart.current.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "--:--"
+                };
+                const updated = [s, ...sessions];
+                setSessions(updated);
+                saveSessions(updated);
+                setStreak(updateStreak());
+                setShowConfirm(false);
+                setSubject(""); setGoal(""); setNotes("");
+                elapsed.current = 0;
+                setTab("history");
+            };
+
+            const filtered = sessions.filter(s => !search || s.subject?.toLowerCase().includes(search.toLowerCase()));
+
+            return (
+                <div className="max-w-2xl mx-auto px-4 py-8 flex flex-col gap-6 min-h-screen">
+                    {showConfirm && <ConfirmModal session={{subject, realDuration: elapsed.current, energy, difficulty}} onConfirm={confirmFinalize} onCancel={() => setShowConfirm(false)} />}
+                    {editTarget && <EditModal session={editTarget} onSave={(n) => {
+                        const up = sessions.map(s => s.id === editTarget.id ? {...s, notes: n} : s);
+                        setSessions(up); saveSessions(up); setEditTarget(null);
+                    }} onClose={() => setEditTarget(null)} />}
+
+                    {/* Header */}
+                    <div className="flex justify-between items-center">
+                        <div>
+                            <h1 className="text-xl font-bold tracking-tight">Estação de Estudos</h1>
+                            <p className="text-xs text-slate-500"></p>
+                        </div>
+                        <div className="flex gap-2">
+                            <div className="bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl flex items-center gap-2">
+                                <Icon name="timer" className="text-emerald-400" />
+                                <span className="text-xs font-bold text-emerald-400">{fmtDur(sessions.filter(s => s.date === today()).reduce((a,b) => a+b.realDuration, 0))}</span>
+                            </div>
+                            <div className="bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl flex items-center gap-2">
+                                <span>🔥</span>
+                                <span className="text-sm font-bold text-orange-400">{streak}</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Tabs */}
+                    <div className="flex border-b border-slate-800">
+                        <button onClick={() => setTab("session")} className={`px-4 py-2 text-sm font-bold ${tab === 'session' ? 'text-indigo-400 tab-active' : 'text-slate-500'}`}>Sessão</button>
+                        <button onClick={() => setTab("history")} className={`px-4 py-2 text-sm font-bold ${tab === 'history' ? 'text-indigo-400 tab-active' : 'text-slate-500'}`}>Histórico</button>
+                    </div>
+
+                    {tab === "session" ? (
+                        <div className="flex flex-col gap-4 animate-fadeIn">
+                            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 flex flex-col items-center gap-5">
+                                <div className="flex gap-1 bg-slate-950 p-1 rounded-xl w-full max-w-xs">
+                                    <button onClick={() => setMode("focus")} className={`flex-1 py-1.5 rounded-lg text-xs font-bold ${mode === 'focus' ? 'bg-emerald-600' : 'text-slate-400'}`}>⏱ Foco</button>
+                                    <button onClick={() => setMode("break")} className={`flex-1 py-1.5 rounded-lg text-xs font-bold ${mode === 'break' ? 'bg-amber-600' : 'text-slate-400'}`}>☕ Pausa</button>
+                                </div>
+                                <RingTimer timeLeft={timeLeft} total={(mode === 'focus' ? focusMins : breakMins)*60} mode={mode} running={running} />
+                                <div className="flex items-center gap-4">
+                                    <button onClick={() => {setRunning(false); setTimeLeft(focusMins*60); elapsed.current=0;}} className="p-3 bg-slate-800 rounded-xl text-slate-400 hover:text-white"><Icon name="rotate-ccw" /></button>
+                                    <button onClick={() => {if(!sessionStart.current) sessionStart.current=new Date(); setRunning(!running);}} className={`w-16 h-16 rounded-2xl flex items-center justify-center shadow-lg ${running ? 'bg-amber-600' : 'bg-emerald-600'}`}>
+                                        <Icon name={running ? "pause" : "play"} size={28} />
+                                    </button>
+                                    <button onClick={() => {setRunning(false); setShowConfirm(true);}} className="p-3 bg-slate-800 rounded-xl text-slate-400 hover:text-emerald-400"><Icon name="check-circle" /></button>
+                                </div>
+                                <div className="w-full grid grid-cols-2 gap-4">
+                                    <div className="flex flex-col gap-2">
+                                        <div className="flex justify-between text-xs font-bold"><span className="text-slate-500">Foco</span><span className="text-emerald-400">{focusMins}m</span></div>
+                                        <input type="range" min="5" max="90" step="5" value={focusMins} onChange={e => setFocusMins(Number(e.target.value))} />
+                                    </div>
+                                    <div className="flex flex-col gap-2">
+                                        <div className="flex justify-between text-xs font-bold"><span className="text-slate-500">Pausa</span><span className="text-amber-400">{breakMins}m</span></div>
+                                        <input type="range" min="1" max="30" step="1" value={breakMins} onChange={e => setBreakMins(Number(e.target.value))} />
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col gap-4">
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div className="flex flex-col gap-1.5">
+                                        <label className="text-xs font-bold text-slate-500 uppercase">Matéria</label>
+                                        <input value={subject} onChange={e => setSubject(e.target.value)} placeholder="ex: Redes" className="bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500" />
+                                    </div>
+                                    <div className="flex flex-col gap-1.5">
+                                        <label className="text-xs font-bold text-slate-500 uppercase">Energia</label>
+                                        <EnergySelector value={energy} onChange={setEnergy} />
+                                    </div>
+                                </div>
+                                <div className="flex flex-col gap-1.5">
+                                    <label className="text-xs font-bold text-slate-500 uppercase">Dificuldade</label>
+                                    <DifficultySelector value={difficulty} onChange={setDifficulty} />
+                                </div>
+                                <div className="flex flex-col gap-1.5">
+                                    <label className="text-xs font-bold text-slate-500 uppercase">Notas</label>
+                                    <textarea value={notes} onChange={e => setNotes(e.target.value)} placeholder="O que aprendeu hoje?" className="bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm h-24 resize-none focus:outline-none focus:border-indigo-500" />
+                                </div>
+                                <button onClick={() => setShowConfirm(true)} disabled={elapsed.current === 0} className="w-full py-3 bg-indigo-600 rounded-xl font-bold text-sm hover:bg-indigo-500 disabled:opacity-30">Finalizar e Salvar</button>
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="flex flex-col gap-4 animate-fadeIn">
+                            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex justify-between items-center">
+                                <div className="text-center flex-1">
+                                    <p className="text-lg font-bold">{sessions.length}</p>
+                                    <p className="text-[10px] text-slate-500 uppercase font-black">Sessões</p>
+                                </div>
+                                <div className="text-center flex-1 border-x border-slate-800">
+                                    <p className="text-lg font-bold text-emerald-400">{fmtDur(sessions.reduce((a,b) => a+b.realDuration, 0))}</p>
+                                    <p className="text-[10px] text-slate-500 uppercase font-black">Total</p>
+                                </div>
+                                <div className="text-center flex-1">
+                                    <p className="text-lg font-bold text-orange-400">🔥 {streak}</p>
+                                    <p className="text-[10px] text-slate-500 uppercase font-black">Streak</p>
+                                </div>
+                            </div>
+                            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Procurar matéria..." className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-2 text-sm focus:outline-none" />
+                            <div className="flex flex-col gap-3">
+                                {filtered.map(s => <SessionCard key={s.id} session={s} onEdit={setEditTarget} onDelete={id => {
+                                    const up = sessions.filter(x => x.id !== id);
+                                    setSessions(up); saveSessions(up);
+                                }} />)}
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
